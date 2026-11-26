@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>迪士尼樂園</title>
+<style>
+:root{--pn:rgba(255,255,255,.93);--fg:#222;--bt:#f3e9dc;--ac:#e8743b}
+@media(prefers-color-scheme:dark){:root{--pn:rgba(32,36,48,.93);--fg:#eee;--bt:#3b4256}}
+html,body{margin:0;height:100%;overflow:hidden;background:#8fd3e0;font-family:system-ui,"Noto Sans TC",sans-serif}
+canvas{position:fixed;left:0;top:0}
+#ui{position:fixed;right:10px;top:calc(10px + env(safe-area-inset-top,0px));z-index:5;background:var(--pn);color:var(--fg);padding:10px;border-radius:14px;font-size:13px;max-width:176px}
+#ui b{display:block;margin:4px 0}
+#ui button{margin:2px;padding:4px 8px;border:2px solid transparent;border-radius:10px;background:var(--bt);color:var(--fg);font-size:12px;cursor:pointer}
+#ui button.on{border-color:var(--ac)}
+</style>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.9.4/p5.min.js"></script>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
+</head><body>
+<div id="ui"><b>🎭 換裝</b><div id="ho"></div><b>👕 服裝</b><div id="oo"></div></div>
+<script type="module">
+import * as THREE from 'three';
+new p5((p) => {
+// ===== 調色盤 =====
+const C={water:0xf6d6e2,orange:0xe8743b,gold:0xf2c230,green:0x86b86a,dark:0x4a4a55,wall:0xf7efe6,blue:0x5b8def,red:0xd94a4a,brown:0x8a6a4a};
+// ===== 場景、攝影機、燈光 =====
+const scene=new THREE.Scene();scene.background=new THREE.Color(C.water);
+const renderer=new THREE.WebGLRenderer({antialias:true});renderer.shadowMap.enabled=true;
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));document.body.prepend(renderer.domElement);
+const camera=new THREE.OrthographicCamera(-1,1,1,-1,.1,300);let view=22;
+const OFF=new THREE.Vector3(30,30,30),cp=new THREE.Vector3(0,0,19);
+const hemi=new THREE.HemisphereLight(0xffffff,0x9fbfa0,1.5);scene.add(hemi);
+const sun=new THREE.DirectionalLight(0xfff2dd,1.7);sun.castShadow=true;sun.shadow.mapSize.set(2048,2048);
+const sc=sun.shadow.camera;sc.left=sc.bottom=-30;sc.right=sc.top=30;sc.far=120;scene.add(sun,sun.target);
+function fit(){const a=innerWidth/innerHeight;camera.left=-view*a/2;camera.right=view*a/2;camera.top=view/2;camera.bottom=-view/2;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)}
+// ===== 萬用小工具 =====
+const mat=c=>new THREE.MeshLambertMaterial({color:c,flatShading:true});
+function add(m,x,y,z,g){m.position.set(x,y,z);m.castShadow=m.receiveShadow=true;(g||scene).add(m);return m}
+const box=(w,h,d,c,x,y,z,g)=>add(new THREE.Mesh(new THREE.BoxGeometry(w,h,d),mat(c)),x,y,z,g);
+const cyl=(a,b,h,c,x,y,z,g,s=12)=>add(new THREE.Mesh(new THREE.CylinderGeometry(a,b,h,s),mat(c)),x,y,z,g);
+const ball=(r,c,x,y,z,g)=>add(new THREE.Mesh(new THREE.IcosahedronGeometry(r,1),mat(c)),x,y,z,g);
+const cone=(r,h,c,x,y,z,s=12)=>cyl(0,r,h,c,x,y,z,null,s);
+// ===== 碰撞資料 =====
+const R=(x,z,w,d)=>({x1:x-w/2,x2:x+w/2,z1:z-d/2,z2:z+d/2});
+const walk=[],blockR=[],blockC=[];
+const blk=(x,z,w,d)=>blockR.push(R(x,z,w,d)),circ=(x,z,r)=>blockC.push({x,z,r});
+const inR=(r,x,z,m=0)=>x>r.x1-m&&x<r.x2+m&&z>r.z1-m&&z<r.z2+m;
+const ok=(x,z)=>walk.some(r=>inR(r,x,z))&&!blockR.some(r=>inR(r,x,z,.35))&&!blockC.some(c=>Math.hypot(x-c.x,z-c.z)<c.r+.35);
+// ===== 道具 =====
+function tree(x,z){cyl(.15,.2,1.2,C.brown,x,.7,z);ball(.9,C.green,x,1.9,z);ball(.6,0x9cc77a,x+.3,2.6,z);circ(x,z,.5)}
+function house(x,z,w,d,h,wc,rc){box(w,h,d,wc,x,.1+h/2,z);const r=cone(Math.max(w,d)*.78,h*.6,rc,x,.1+h*1.3,z,4);r.rotation.y=Math.PI/4;blk(x,z,w,d)}
+const lamps=[],spin=[],WH=new THREE.Color(1,1,1),parts=[];let night=false,fwAuto=0,fwT=0,rk=[];
+function lamp(x,z){cyl(.06,.08,2.2,C.dark,x,1.2,z);lamps.push(box(.35,.35,.35,0xfff2b0,x,2.4,z));circ(x,z,.2)}
+function carousel(x,z){const g=new THREE.Group();g.position.set(x,.1,z);scene.add(g);cyl(1.5,1.5,.2,C.gold,0,.1,0,g,16);cyl(0,1.8,1,C.red,0,2.7,0,g,16);for(let i=0;i<6;i++){const a=i*1.047;cyl(.06,.06,1.8,[0xf2a6b8,0xf7d57a,0xa9d3f5][i%3],Math.cos(a)*1.2,1.1,Math.sin(a)*1.2,g,6);box(.4,.4,.7,0xffffff,Math.cos(a)*1.2,.7,Math.sin(a)*1.2,g)}ball(.22,C.gold,0,3.3,0,g);spin.push(g);circ(x,z,1.5)}
+function balloons(x,z){cyl(.02,.02,2,C.dark,x,1.1,z);[0xe8743b,0xf2c230,0x5b8def,0xf2a6b8,0x86b86a].forEach((c,i)=>ball(.35,c,x+Math.cos(i*1.3)*.5,2.4+(i%2)*.5,z+Math.sin(i*1.3)*.5));circ(x,z,.3)}
+function stall(x,z){box(1.8,1,1,C.brown,x,.6,z);for(let i=0;i<4;i++)box(.45,.12,1.5,i%2?0xffffff:C.red,x-.675+i*.45,1.9,z);for(const s of[-.8,.8])cyl(.04,.04,1.3,C.dark,x+s,1.25,z+.6);blk(x,z,1.9,1.1)}
+function arch(x,z){for(const s of[-2.6,2.6]){cyl(.18,.2,4.2,C.red,x+s,2.2,z);circ(x+s,z,.3)}box(5.8,.5,.5,C.gold,x,4.4,z);ball(.8,0x1a1a1a,x,5.4,z);for(const s of[-.75,.75])ball(.45,0x1a1a1a,x+s,6.1,z)}
+// ===== 煙火 =====
+const NP=9000,fpos=new Float32Array(NP*3),fcol=new Float32Array(NP*3),fgeo=new THREE.BufferGeometry();
+fgeo.setAttribute('position',new THREE.BufferAttribute(fpos,3));fgeo.setAttribute('color',new THREE.BufferAttribute(fcol,3));
+const spr=document.createElement('canvas');spr.width=spr.height=32;{const x=spr.getContext('2d'),gr=x.createRadialGradient(16,16,0,16,16,16);gr.addColorStop(0,'#fff');gr.addColorStop(.3,'rgba(255,255,255,.6)');gr.addColorStop(1,'rgba(255,255,255,0)');x.fillStyle=gr;x.fillRect(0,0,32,32)}
+const fpts=new THREE.Points(fgeo,new THREE.PointsMaterial({size:8,sizeAttenuation:false,vertexColors:true,map:new THREE.CanvasTexture(spr),transparent:true,depthWrite:false,blending:THREE.AdditiveBlending}));fpts.frustumCulled=false;scene.add(fpts);
+const TC=new THREE.Color(1,.65,.3),GD=new THREE.Color(1,.62,.22),flash=new THREE.PointLight(0xffffff,0,90);scene.add(flash);
+function launch(){rk.push({x:(Math.random()-.5)*18,z:-3+(Math.random()-.5)*8,y:0,h:11+Math.random()*7})}
+function spark(x,y,z,vx,vy,vz,l,c,g,d,tr,tl){if(parts.length<NP)parts.push({x,y,z,vx,vy,vz,l,m:l,c,g,d,tr,tl})}
+function burst(x,y,z){const h=Math.random(),k=Math.random(),A=new THREE.Color().setHSL(h,1,.58),B=new THREE.Color().setHSL((h+.45)%1,1,.62);
+ flash.position.set(x,y,z);flash.color.copy(k<.4?A:GD);flash.intensity=250;
+ if(k<.4)for(let i=0;i<170;i++){const a=Math.random()*6.283,b=Math.acos(2*Math.random()-1),n=i%3==0,s=(n?4:7)*(.96+Math.random()*.08);spark(x,y,z,Math.sin(b)*Math.cos(a)*s,Math.cos(b)*s,Math.sin(b)*Math.sin(a)*s,1.8+Math.random()*.4,n?B:A,3,.98,.04,.22)}
+ else if(k<.75)for(let i=0;i<70;i++){const a=Math.random()*6.283,b=Math.acos(2*Math.random()-1),s=3.5+Math.random()*2.5;spark(x,y,z,Math.sin(b)*Math.cos(a)*s,Math.cos(b)*s,Math.sin(b)*Math.sin(a)*s,3+Math.random(),GD,3.5,.975,.08,.5)}
+ else{const t=Math.random()*1.4;for(let i=0;i<100;i++){const a=i/100*6.283,s=6.5;spark(x,y,z,Math.cos(a)*s,Math.sin(a)*s*Math.cos(t),Math.sin(a)*s*Math.sin(t),2+Math.random()*.2,A,2.5,.98,.05,.22)}for(let i=0;i<30;i++)spark(x,y,z,(Math.random()-.5)*3,(Math.random()-.5)*3,(Math.random()-.5)*3,1.2,B,2,.97,0,0)}}
+function fwStep(dt){if(night||fwAuto>0){fwT-=dt;if(fwT<0){launch();fwT=.6+Math.random()*.8}}fwAuto-=dt;flash.intensity*=Math.pow(.0008,dt);
+ for(const r of rk){r.y+=(18-12*r.y/r.h)*dt;spark(r.x+(Math.random()-.5)*.15,r.y,r.z+(Math.random()-.5)*.15,(Math.random()-.5)*.8,-1.5,(Math.random()-.5)*.8,.5,TC,1,.9,0,0);if(r.y>=r.h){burst(r.x,r.y,r.z);r.d=1}}rk=rk.filter(r=>!r.d);
+ for(let i=parts.length-1;i>=0;i--){const a=parts[i];a.l-=dt;if(a.l<=0){parts[i]=parts[parts.length-1];parts.pop();continue}const k=Math.pow(a.d,dt*60);a.vx*=k;a.vy*=k;a.vz*=k;a.vy-=a.g*dt;a.x+=a.vx*dt;a.y+=a.vy*dt;a.z+=a.vz*dt;if(a.tr&&Math.random()<a.tr)spark(a.x,a.y,a.z,0,0,0,a.tl,a.c,.5,1,0,0)}
+ const n=Math.min(parts.length,NP);for(let i=0;i<n;i++){const a=parts[i],r=a.l/a.m;let f=Math.min(1,r*2.2);if(r<.5)f*=.7+.3*Math.random();fpos[i*3]=a.x;fpos[i*3+1]=a.y;fpos[i*3+2]=a.z;fcol[i*3]=a.c.r*f*.5;fcol[i*3+1]=a.c.g*f*.5;fcol[i*3+2]=a.c.b*f*.5}
+ fgeo.setDrawRange(0,n);fgeo.attributes.position.needsUpdate=fgeo.attributes.color.needsUpdate=true}
+function palm(x,z){cyl(.12,.18,2.6,C.brown,x,1.4,z);for(let a=0;a<4;a++){const l=box(1.5,.08,.4,0x6aa84f,x+Math.cos(a*1.57)*.7,2.7,z+Math.sin(a*1.57)*.7);l.rotation.y=-a*1.57}circ(x,z,.4)}
+function cactus(x,z){cyl(.2,.25,1.4,0x6aa84f,x,.8,z);cyl(.12,.12,.6,0x6aa84f,x+.35,1.1,z);circ(x,z,.4)}
+function castle(x,z){box(6,3,3.5,C.wall,x,1.6,z);for(const s of[-3,3]){cyl(.7,.7,5,C.wall,x+s,2.6,z+1.2);cone(1,2,C.blue,x+s,6.1,z+1.2)}
+ cyl(1,1,7,C.wall,x,3.6,z-.3);cone(1.5,3.2,C.blue,x,8.7,z-.3);ball(.25,C.gold,x,10.5,z-.3);box(.8,.45,.05,C.red,x+.5,11,z-.3);blk(x,z,6.2,3.8)}
+function castle2(x,z){const G=0xa9b0b8,P=0xe8b9b0,B=0x5b5fc7,Y=0xe0b85a;
+ box(8,2.4,3.4,G,x,1.3,z);box(2.4,1.6,.3,0x2b2f44,x,.9,z+1.75);
+ for(const s of[-4,4]){cyl(.9,.9,3.6,G,x+s,1.9,z+.4);cone(1.2,2.2,B,x+s,4.8,z+.4);cyl(.03,.03,1,Y,x+s,6.4,z+.4)}
+ for(const s of[-2.6,2.6]){cyl(.7,.7,4.6,G,x+s,2.4,z+.9);cone(1,2,B,x+s,5.7,z+.9)}
+ box(3.4,3.6,2.4,P,x,4.2,z-.3);const r=cone(2.8,2.2,B,x,7.1,z-.3,4);r.rotation.y=Math.PI/4;
+ cyl(.9,1,8,P,x+1.5,5.4,z-.8);cone(1.1,1.8,B,x+1.5,10.3,z-.8);cone(.35,3,Y,x+1.5,12.7,z-.8,8);
+ cyl(.6,.7,5,P,x-1.6,4.4,z-.8);cone(.8,2.2,B,x-1.6,8,z-.8);box(.9,.4,.05,C.red,x-1.35,9.4,z-.8);
+ blk(x,z,8.4,3.6)}
+function rocket(x,z){cyl(.5,.5,2.4,0xffffff,x,1.3,z);cone(.5,1,C.red,x,3,z);circ(x,z,.6)}
+// ===== 五個園區平台 =====
+const LANDS=[
+{name:'世界市集',x:0,z:22,col:0xe8c9a0,sx:0,sz:0,txt:'世界市集：有拱廊的購物街，是進入樂園的第一站，可以買伴手禮。'},
+{name:'夢幻樂園',x:0,z:0,col:0xbfe3b4,sx:0,sz:4,txt:'夢幻樂園：灰姑娘城堡位在樂園正中央，是最醒目的地標。'},
+{name:'冒險樂園',x:-22,z:0,col:0x9cc77a,sx:-1,sz:1,txt:'冒險樂園：叢林、樹屋和棕櫚樹，像走進探險家的世界。'},
+{name:'西部樂園',x:0,z:-22,col:0xe0b27a,sx:0,sz:1,txt:'西部樂園：紅色岩山和仙人掌，充滿狂野西部的氣氛。'},
+{name:'明日樂園',x:22,z:0,col:0xb9c6e0,sx:-1,sz:1,txt:'明日樂園：白色圓頂與太空火箭，是未來科技與星際旅行的世界。'}];
+const water=new THREE.Mesh(new THREE.PlaneGeometry(400,400),mat(C.water));water.rotation.x=-Math.PI/2;water.position.y=-.8;water.receiveShadow=true;scene.add(water);
+const boat=new THREE.Group();box(1.6,.5,3.4,0xf5ebe0,0,0,0,boat);box(1.1,.6,1.2,0x7fb7c9,0,.5,.4,boat);scene.add(boat);
+function ambStep(dt){const t=performance.now()/1000;
+ dance-=dt;const q=pl.g.position;
+ if(dance>0){pl.aL.rotation.z=-2.5+Math.sin(t*14)*.3;pl.aR.rotation.z=2.5-Math.sin(t*14)*.3;q.y=.1+Math.abs(Math.sin(t*8))*.25}else{pl.aL.rotation.z=pl.aR.rotation.z=0;q.y=.1}
+ for(const u of walkers)u.aR.rotation.z=dance>0&&Math.hypot(u.g.position.x-q.x,u.g.position.z-q.z)<5?2.5+Math.sin(t*10)*.3:0}
+const hx=c=>'#'+c.toString(16).padStart(6,'0');
+function tex(k,col){const c=document.createElement('canvas');c.width=c.height=64;const x=c.getContext('2d');x.fillStyle=hx(col);x.fillRect(0,0,64,64);
+ if(k=='grass'){x.fillStyle='rgba(255,255,255,.55)';for(let i=0;i<4;i++)x.fillRect(i*17+3,(i*29)%56,4,4)}
+ else if(k=='sand'){x.fillStyle='rgba(120,70,30,.18)';for(let i=0;i<5;i++)x.fillRect(i*13,(i*31)%58,9,3)}
+ else{x.strokeStyle=k=='metal'?'rgba(40,70,120,.3)':'rgba(0,0,0,.13)';x.lineWidth=3;x.strokeRect(0,0,64,64)}
+ const t=new THREE.CanvasTexture(c);t.wrapS=t.wrapT=THREE.RepeatWrapping;t.repeat.set(7,7);t.colorSpace=THREE.SRGBColorSpace;return t}
+function stripe(){const c=document.createElement('canvas');c.width=c.height=64;const x=c.getContext('2d');x.fillStyle='#f2c230';x.fillRect(0,0,64,64);x.fillStyle='#222';x.beginPath();x.moveTo(32,0);x.lineTo(64,0);x.lineTo(32,64);x.lineTo(0,64);x.fill();const t=new THREE.CanvasTexture(c);t.wrapS=t.wrapT=THREE.RepeatWrapping;t.repeat.set(10,1);t.colorSpace=THREE.SRGBColorSpace;return t}
+const ST=stripe();
+for(const L of LANDS){box(14,1.2,14,0x9a9aa5,L.x,-.6,L.z);box(14.2,.5,14.2,0xffffff,L.x,-.45,L.z).material.map=ST;box(13.4,.1,13.4,0xffffff,L.x,.05,L.z).material.map=tex(['tile','tile','grass','sand','metal'][LANDS.indexOf(L)],L.col);walk.push(R(L.x,L.z,14,14))}
+for(const[bx,bz,v]of[[0,11,1],[0,-11,1],[-11,0,0],[11,0,0]]){const w=v?3:8,d=v?8:3;box(w,.3,d,C.dark,bx,-.05,bz);
+ for(const s of[-1.5,1.5])v?box(.15,.5,8,C.gold,bx+s,.35,bz):box(8,.5,.15,C.gold,bx,.35,bz+s);walk.push(R(bx,bz,w,d))}
+// 世界市集：兩排商店
+{const cs=[0xf2a6b8,0xf7d57a,0xa9d3f5,0xc5e3a5];[-4,0,4].forEach((z,i)=>{house(-5.5,22+z,2.6,3,2.4,cs[i%4],C.red);house(5.5,22+z,2.6,3,2.4,cs[(i+2)%4],C.blue)});lamp(-3.3,20);lamp(3.3,20);for(const s of[-2.6,2.6])stall(s,26);balloons(-3,17.5);balloons(3,24);arch(0,28.3)}
+// 夢幻樂園：城堡
+castle2(0,-2.5);tree(-5.5,5.5);tree(5.5,5.5);tree(-5,-4.5);tree(5,-4.5);lamp(-3,5);lamp(3,5);carousel(4.5,1.8);
+// 冒險樂園：樹屋與棕櫚
+cyl(.7,.9,3,C.brown,-25,1.6,-3);ball(2.4,C.green,-25,4.2,-3);circ(-25,-3,1.3);box(2,1.2,2,0xd9b36a,-25,3.2,-3);
+palm(-19,-4);palm(-18,3);palm(-26,4);house(-24,-5.5,2.6,2,1.6,0xd9b36a,0xb08a3a);
+// 西部樂園：岩山與沙龍
+box(3,2.6,3,0xc8683a,-4,1.4,-26);blk(-4,-26,3,3);box(3,3.6,3,0xb05a30,4.5,1.9,-26);blk(4.5,-26,3,3);
+house(0,-26.5,4,2.6,2.2,C.brown,C.red);cactus(-4.5,-19);cactus(4.5,-19.5);cactus(4,-23);
+// 明日樂園：圓頂與火箭
+ball(3,0xeef2f8,25,1,-3);circ(25,-3,3.1);rocket(19,-4);rocket(20.5,-5);cyl(.05,.05,2.4,C.dark,26,1.3,3);ball(.9,C.blue,26,2.8,3);circ(26,3,.9);lamp(24,-6.5);
+// ===== 公仔 =====
+const SKIN=0xffd9b8;
+function makeChibi(o){
+ const g=new THREE.Group(),u={g,ph:0};u.mS=mat(o.s);u.mP=mat(o.p);
+ const cap=(r,l)=>new THREE.CapsuleGeometry(r,l,4,8);
+ const piv=(x,y,geo,m)=>{const v=new THREE.Group();v.position.set(x,y,0);g.add(v);add(new THREE.Mesh(geo,m),0,-.25,0,v);return v};
+ u.lL=piv(-.14,.5,cap(.1,.3),u.mP);u.lR=piv(.14,.5,cap(.1,.3),u.mP);
+ u.aL=piv(-.4,1.05,cap(.07,.3),u.mS);u.aR=piv(.4,1.05,cap(.07,.3),u.mS);
+ add(new THREE.Mesh(cap(.27,.3),u.mS),0,.85,0,g);u.sk=cyl(.3,.52,.5,0,0,.6,0,g,10);u.sk.material=u.mS;u.sk.visible=false;
+ ball(.42,SKIN,0,1.55,0,g);ball(.44,o.hair,0,1.62,-.07,g);
+ for(const s of[-.15,.15])ball(.05,0x222222,s,1.52,.4,g);
+ u.hat=new THREE.Group();u.hat.position.y=1.55;g.add(u.hat);g.scale.setScalar(.9);scene.add(g);return u}
+const HATS=['無','米奇耳朵','公主皇冠','牛仔帽','太空頭盔','蝴蝶結'];
+function setHat(u,i){const h=u.hat;h.clear();
+ if(i==1)for(const s of[-.34,.34])ball(.22,0x1a1a1a,s,.4,0,h);
+ if(i==2){cyl(.3,.24,.22,C.gold,0,.45,0,h,8);for(const s of[-.2,0,.2])cyl(0,.08,.2,C.gold,s,.66,0,h,6)}
+ if(i==3){cyl(.62,.62,.05,0x8a5a2b,0,.34,0,h);cyl(.28,.32,.3,0x8a5a2b,0,.5,0,h);cyl(.33,.33,.06,C.red,0,.38,0,h)}
+ if(i==4){const m=add(new THREE.Mesh(new THREE.IcosahedronGeometry(.58,1),new THREE.MeshLambertMaterial({color:0xaee4ff,transparent:true,opacity:.4})),0,0,0,h);m.castShadow=false}
+ if(i==5){for(const s of[.14,.42])ball(.17,C.red,s,.42,.05,h);ball(.1,0x8a1a1a,.28,.42,.07,h)}}
+const OUT=[{n:'經典紅',s:0xd94a4a,p:0x2b2b3a},{n:'公主粉',s:0xf2a6b8,p:0xffffff},{n:'牛仔藍',s:0x5b8def,p:0x3a4a7a},{n:'太空銀',s:0xcfd8e3,p:0x6b7a99},{n:'冒險綠',s:0x86b86a,p:0x7a5a3a},{n:'金黃',s:0xf2c230,p:0x4a4a55}];
+const pl=makeChibi({s:OUT[0].s,p:OUT[0].p,hair:0x2b1d14});pl.g.position.set(0,.1,19);setHat(pl,1);
+const walkers=[];
+for(const[s,pp,h,hat,path,q]of[
+[0xf2a6b8,0xffffff,0x6b3a1a,1,[[-1.5,17],[1.5,17],[1.5,24],[-1.5,24]],'世界市集有玻璃拱廊，下雨天逛街也不怕淋濕。'],
+[0xa9d3f5,0xffffff,0xd9a441,2,[[-2,1.5],[2,1.5],[2,5.5],[-2,5.5]],'灰姑娘城堡是夢幻樂園的象徵，藍色尖塔是它的特色。'],
+[0x86b86a,0x7a5a3a,0x2b1d14,5,[[-20,-1],[-20,3],[-24,3],[-24,-1]],'冒險樂園有棕櫚和樹屋，想像自己是叢林探險家！'],
+[0xc8683a,0x3a4a7a,0x2b1d14,3,[[-2,-18],[2,-18],[2,-22],[-2,-22]],'西部樂園的岩山是紅褐色，模仿美國西部的沙漠地形。'],
+[0xcfd8e3,0x6b7a99,0x888888,4,[[18.5,-1],[18.5,3],[22,3],[22,-1]],'明日樂園的圓頂和火箭，代表人類對未來和太空的想像。']]){const u=makeChibi({s,p:pp,hair:h});setHat(u,hat);u.path=path;u.i=0;u.q=q;u.g.position.set(path[0][0],.1,path[0][1]);walkers.push(u)}
+function btns(id,arr,fn,cur){const el=document.getElementById(id);arr.forEach((a,i)=>{const b=document.createElement('button');b.textContent=a.n||a;if(i==cur)b.className='on';b.onclick=()=>{fn(i);[...el.children].forEach(c=>c.className='');b.className='on'};el.appendChild(b)})}
+btns('ho',HATS,i=>setHat(pl,i),1);btns('oo',OUT,i=>{pl.mS.color.set(OUT[i].s);pl.mP.color.set(OUT[i].p)},0);
+const ui=document.getElementById('ui');
+document.head.insertAdjacentHTML('beforeend','<style>#hd{position:fixed;left:10px;top:calc(10px + env(safe-area-inset-top,0px));width:290px;z-index:4;color:var(--fg)}#hd small{font-size:10px;letter-spacing:2px;font-weight:700;color:#8c4a69}#hd h1{margin:2px 0 4px;font-size:30px;color:#5b3348}#hd p{margin:0 0 8px;font-size:11px;color:#7a4f63}.cd{background:var(--pn);border-radius:16px;padding:8px 12px;margin-bottom:6px;font-size:12px;box-shadow:0 4px 14px #0002}.cd b{float:right;font-size:20px}.cd i{display:block;clear:both;height:7px;background:#e3eceb;border-radius:4px;margin-top:4px}.cd u{display:block;height:100%;width:0;background:#e8743b;border-radius:4px}.cd button{margin:4px 2px 0;width:46%;border:0;border-radius:12px;padding:8px;background:var(--bt);color:var(--fg);cursor:pointer}.cd button.on{background:#238a7e;color:#fff}.pill{position:fixed;z-index:4;background:var(--pn);border-radius:22px;padding:6px 8px;display:flex;align-items:center;gap:6px;font-size:13px;color:var(--fg);box-shadow:0 4px 14px #0002}.pill button,#cs{border:0;border-radius:14px;background:var(--bt);color:var(--fg);font-size:15px;padding:8px 12px;cursor:pointer}#cs{position:fixed;right:10px;top:calc(10px + env(safe-area-inset-top,0px));z-index:6;border-radius:22px;background:var(--pn);font-weight:700;padding:11px 20px}#dp{right:10px;bottom:10px;display:grid;grid-template-columns:repeat(3,46px);gap:4px;border-radius:18px}#dp button{height:40px;padding:0}</style>');
+document.body.insertAdjacentHTML('beforeend','<div id="hd"><small>FIVE LANDS · ONE LITTLE PARK</small><h1><span data-t="迪">迪</span><span data-t="士">士</span><span data-t="尼">尼</span><span data-t="樂">樂</span><span data-t="園">園</span></h1><p>世界市集・夢幻樂園・冒險樂園・西部樂園・明日樂園</p><div class="cd"><span>集章進度</span><b id="v1"></b><i><u id="b1"></u></i></div><div class="cd"><span>隱藏米奇</span><b id="v2"></b><i><u id="b2"></u></i></div><div class="cd"><span>日夜模式</span><br><button id="bd" class="on">☀ 日間</button><button id="bn">☾ 夜間</button></div></div><button id="cs">角色設定</button><div class="pill" id="ap" style="left:10px;bottom:62px"><button id="a1">📸</button><button id="a2">💃</button><button id="a3">🎆</button><button id="a4">🌙</button></div><div class="pill" id="vp" style="left:10px;bottom:10px"><button id="qb">◀ Q</button>轉場景<button id="eb">E ▶</button><span class="sp"></span><button id="zm">−</button><b id="zp"></b><button id="zi">＋</button><button id="zr">重設</button></div><div class="pill" id="dp"><span></span><button data-k="u">▲</button><span></span><button data-k="l">◀</button><button data-k="d">▼</button><button data-k="r">▶</button></div>');
+const $=id=>document.getElementById(id);let yawT=0,yawC=0,gold=0,qz=null,sprint=false,lastT=0,dance=0,wlo=true,pname='',snapReq=0;const vk={u:0,d:0,l:0,r:0};
+function setNight(v){night=v;scene.background.set(v?0x0b1226:C.water);water.material.color.set(v?0x13264f:C.water);hemi.intensity=v?.55:1.5;sun.intensity=v?.4:1.7;lamps.forEach(m=>m.material.emissive.set(v?0xffd966:0));$('bd').className=v?'':'on';$('bn').className=v?'on':'';$('a4').textContent=v?'☀️':'🌙'}
+const q3=(q,r,x,y,h)=>({q,o:[r,x,y],a:0,h});
+const QZ=[
+[q3('世界市集的特色是什麼？','有玻璃拱廊的購物街','太空火箭和圓頂','紅色岩山和仙人掌','提示：它是樂園的入口，可以買伴手禮。'),
+ q3('東京迪士尼樂園位在日本哪一個縣？','千葉縣','北海道','沖繩縣','提示：在東京的東邊，縣名有個「千」字。'),
+ q3('米奇老鼠第一次出現在動畫裡，是在哪一年？','1928 年','1965 年','2005 年','提示：距今快一百年了。')],
+[q3('灰姑娘城堡位在樂園的哪裡？','正中央','最角落','水面上','提示：它是最醒目的地標，從哪裡都看得到。'),
+ q3('灰姑娘在午夜十二點魔法消失前，遺落了什麼？','玻璃鞋','金項鍊','小皇冠','提示：王子靠它找到灰姑娘。'),
+ q3('東京迪士尼樂園是哪一年開幕的？','1983 年','1955 年','2001 年','提示：是 1980 年代，民國七十幾年。')],
+[q3('冒險樂園的場景裡有什麼？','棕櫚樹和樹屋','白色圓頂','城堡尖塔','提示：想像你正走進叢林。'),
+ q3('棕櫚樹和叢林通常出現在哪一種氣候？','熱帶（又熱又多雨）','寒帶（又冷又乾）','極地（冰天雪地）','提示：那裡全年都很溫暖潮濕。'),
+ q3('探險時遇到不認識的野生動物，正確做法是？','保持距離，不亂餵食','靠近摸摸看','追著牠拍照','提示：那是動物的家，要尊重牠。')],
+[q3('西部樂園的岩山是什麼顏色？','紅褐色','粉紅色','銀白色','提示：看看腳下的沙子和遠處的岩山。'),
+ q3('西部樂園模仿的是哪個國家的沙漠地形？','美國','日本','法國','提示：牛仔電影常在這個國家拍攝。'),
+ q3('仙人掌為什麼能在沙漠生存？','莖可以儲存水分','每天都有人澆水','根會抽取海水','提示：沙漠很少下雨，它得自己「存水」。')],
+[q3('明日樂園的火箭代表什麼？','對未來和太空的想像','古代遺跡','童話故事','提示：想想「明日」兩個字。'),
+ q3('火箭要飛離地球，必須克服什麼力量？','地球的重力','風的阻力','海水的浮力','提示：蘋果會掉到地上，也是因為它。'),
+ q3('太空衣最重要的功能之一是什麼？','提供空氣和保護身體','讓人飛起來','讓聲音變大聲','提示：想想我們每一秒都需要的東西。')]];
+document.head.insertAdjacentHTML('beforeend','<style>#qm{position:fixed;inset:0;z-index:20;background:#0006;display:none;align-items:center;justify-content:center}#qb2{background:var(--pn);color:var(--fg);border-radius:20px;padding:18px;width:min(380px,88vw);box-shadow:0 8px 30px #0005}#qb2 h3{margin:4px 0}#qb2 button{display:block;width:100%;margin:6px 0;padding:10px;border:0;border-radius:12px;background:var(--bt);color:var(--fg);font-size:15px;cursor:pointer}#qh{font-size:13px;color:#d94a4a;min-height:18px}</style>');
+document.body.insertAdjacentHTML('beforeend','<div id="qm"><div id="qb2"><small id="qt"></small><h3 id="qq"></h3><div id="qo"></div><div id="qh"></div><button id="qx">稍後再來</button></div></div>');
+for(const e of['mousedown','touchstart'])$('qm').addEventListener(e,ev=>ev.stopPropagation());
+function ask(s){qz=s;const A=QZ[LANDS.indexOf(s.L)],Q=A[Math.random()*A.length|0];$('qt').textContent='🎟️ '+s.L.name+'　答對才能蓋章';$('qq').textContent=Q.q;$('qh').textContent='';const el=$('qo');el.innerHTML='';
+ Q.o.map((t,i)=>[t,i]).sort(()=>Math.random()-.5).forEach(([t,i])=>{const b=document.createElement('button');b.textContent=t;b.onclick=()=>{if(i==Q.a){s.ok=true;qz=null;$('qm').style.display='none'}else{b.style.opacity=.4;$('qh').textContent='再想想～'+Q.h}};el.appendChild(b)});$('qm').style.display='flex'}
+$('qx').onclick=()=>{qz.cd=1;qz=null;$('qm').style.display='none'};
+document.head.insertAdjacentHTML('beforeend','<style>html,body,canvas{touch-action:none}.ov{position:fixed;inset:0;z-index:20;background:#0006;display:none;align-items:center;justify-content:center}.bx{background:var(--pn);color:var(--fg);border-radius:20px;padding:18px;width:min(430px,90vw);max-height:90vh;overflow:auto;box-shadow:0 8px 30px #0005}.bdg{background:#2f7de1;color:#fff;border-radius:14px;padding:4px 12px;font-size:12px;font-weight:700}#wl h2{margin:10px 0 6px;font-size:22px}#wl p{margin:0 0 8px;font-size:14px}#wl input{width:100%;box-sizing:border-box;padding:9px;border-radius:10px;border:1px solid #bbb;margin-bottom:6px}#wl ul{padding-left:18px;font-size:13px;margin:8px 0}.hn{background:var(--bt);border-radius:12px;padding:8px;font-size:12px;margin-bottom:10px}#go{width:100%;padding:12px;border:0;border-radius:14px;background:#2f7de1;color:#fff;font-size:16px;font-weight:700;cursor:pointer}#wc button{margin:2px;padding:5px 9px;border:2px solid transparent;border-radius:10px;background:var(--bt);color:var(--fg);font-size:13px;cursor:pointer}#wc button.on{border-color:#e8743b}#wc b{display:block;margin:6px 0 2px}.lk,#pc{display:inline-block;margin:8px 4px 0;padding:8px 14px;border:0;border-radius:12px;background:var(--bt);color:var(--fg);text-decoration:none;font-size:14px;cursor:pointer}@media(max-width:600px){#hd{width:180px}#hd h1{font-size:19px}#hd small,#hd p{display:none}.cd{padding:5px 9px;margin-bottom:4px}.cd b{font-size:15px}.cd button{padding:5px}}</style>');
+document.head.insertAdjacentHTML('beforeend','<style>#wl{background:linear-gradient(160deg,#ffd9e499,#bfe3f599);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px)}#wl .bx{padding:0;width:min(400px,90vw);border-radius:26px}#wl .tp{background:linear-gradient(135deg,#5b5fc7,#e8743b);color:#fff;text-align:center;padding:32px 18px 16px}#wl .tp small{font-size:10px;letter-spacing:3px;opacity:.85}#wl .tp h2{margin:4px 0 2px;font-size:26px;color:#fff}#wl .tp p{margin:0;font-size:13px;opacity:.92;color:#fff}.mk{position:relative;width:44px;height:44px;border-radius:50%;background:#1a1a1a;margin:0 auto 12px}.mk:before,.mk:after{content:"";position:absolute;top:-14px;width:26px;height:26px;border-radius:50%;background:#1a1a1a}.mk:before{left:-10px}.mk:after{right:-10px}#wl .bd2{padding:14px 18px 18px}#wl .tips{display:flex;gap:6px;margin:12px 0}#wl .tips span{flex:1;background:var(--bt);border-radius:12px;padding:8px 2px;font-size:11px;text-align:center;line-height:1.5}#go{background:linear-gradient(135deg,#e8743b,#f2a33b)}</style>');
+document.head.insertAdjacentHTML('beforeend','<style>@media(max-width:600px){#hd{width:215px;display:flex;flex-wrap:wrap;gap:4px}#hd h1{width:100%;margin:0;font-size:17px}#hd .cd{flex:1;min-width:0;margin:0;padding:4px 8px;font-size:11px}#hd .cd:nth-of-type(3){display:none}#hd .cd b{font-size:14px}#hd .cd i{height:5px;margin-top:2px}#cs{padding:8px 12px;font-size:13px}.pill{padding:4px 6px;gap:4px;font-size:12px}.pill button{padding:6px 9px;font-size:14px}#zp{display:none}#dp{grid-template-columns:repeat(3,40px);gap:3px}#dp button{height:36px}.pill[style*=\"114px\"]{bottom:98px!important}.pill[style*=\"62px\"]{bottom:54px!important}}</style>');
+document.head.insertAdjacentHTML('beforeend','<style>.pill .sp{width:1px;height:18px;background:#8884}@media(hover:hover) and (pointer:fine){#dp{display:none}}@media(max-width:600px){#vp{flex-wrap:wrap;max-width:calc(100vw - 160px)}#ap{bottom:98px!important}}</style>');
+document.head.insertAdjacentHTML('beforeend','<style>#wc{margin:4px 0 8px}#wc b{display:block;margin:8px 0 2px;font-size:14px}#wc button{margin:3px;padding:5px 10px;border:2px solid transparent;border-radius:12px;background:var(--bt);color:var(--fg);font-size:13px;cursor:pointer}#wc button.on{border-color:var(--ac)}@media(min-width:601px){#hd{width:400px;left:18px;top:calc(18px + env(safe-area-inset-top,0px))}#hd small{font-size:13px;letter-spacing:3px}#hd h1{font-size:46px;margin:4px 0 6px}#hd p{font-size:15px;margin-bottom:12px}.cd{padding:12px 18px;font-size:17px;border-radius:20px;margin-bottom:10px}.cd b{font-size:30px}.cd i{height:10px;border-radius:5px;margin-top:6px}.cd button{font-size:18px;padding:12px}#cs{font-size:17px;padding:12px 24px}#wl .bx{width:min(600px,92vw)}#wl .tp{padding:46px 24px 24px}#wl .tp small{font-size:13px}#wl .tp h2{font-size:40px;margin:6px 0 4px}#wl .tp p{font-size:18px}.mk{width:58px;height:58px;margin-bottom:18px}.mk:before,.mk:after{width:34px;height:34px;top:-18px}.mk:before{left:-13px}.mk:after{right:-13px}#wl .bd2{padding:22px 30px 28px}#wl input{font-size:18px;padding:13px 14px;margin-bottom:10px}#wc b{font-size:16px}#wc button{font-size:16px;padding:7px 14px}#wl .tips span{font-size:14px;padding:12px 4px}#wl .hn{font-size:14px;padding:12px}#go{font-size:20px;padding:15px}}</style>');
+document.head.insertAdjacentHTML('beforeend','<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Huninn&display=swap&text=%E8%BF%AA%E5%A3%AB%E5%B0%BC%E6%A8%82%E5%9C%92">');
+document.head.insertAdjacentHTML('beforeend','<style>#hd h1{display:flex;gap:.02em;margin-bottom:.34em;white-space:nowrap;font-family:"Huninn","Yuanti TC","YuanTi TC","Hiragino Maru Gothic ProN","PingFang TC","Microsoft JhengHei",sans-serif;font-weight:900;--g1:#fffdf0;--g2:#fff0b3;--g3:#f2cf6d;--e1:#d6a94c;--e2:#b88a32}#hd h1 span{position:relative;display:inline-block;color:transparent;animation:bob 3.4s ease-in-out infinite;animation-delay:calc(var(--i)*.18s)}#hd h1 span:nth-child(1){--i:1}#hd h1 span:nth-child(2){--i:2}#hd h1 span:nth-child(3){--i:3}#hd h1 span:nth-child(4){--i:4}#hd h1 span:nth-child(5){--i:5}#hd h1 span::before,#hd h1 span::after{content:attr(data-t);position:absolute;left:0;top:0}#hd h1 span::before{color:var(--e1);text-shadow:0 .03em 0 var(--e1),0 .06em 0 var(--e1),0 .09em 0 var(--e2),0 .12em 0 var(--e2),0 .26em .22em rgba(120,70,70,.28)}#hd h1 span::after{color:transparent;-webkit-text-fill-color:transparent;background:linear-gradient(100deg,transparent 42%,rgba(255,255,255,.85) 50%,transparent 58%),linear-gradient(180deg,var(--g1) 0%,var(--g2) 55%,var(--g3) 100%);background-size:260% 100%,100% 100%;background-repeat:no-repeat;-webkit-background-clip:text;background-clip:text;animation:shine 4.6s linear infinite;animation-delay:calc(var(--i)*.2s)}@keyframes bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-.07em)}}@keyframes shine{0%{background-position:170% 0,0 0}55%,100%{background-position:-70% 0,0 0}}@media(prefers-reduced-motion:reduce){#hd h1 span,#hd h1 span::after{animation:none}}@media(min-width:601px) and (max-height:820px){#hd h1{font-size:38px}#hd p{display:none}#hd .cd{padding:8px 14px;font-size:15px;margin-bottom:8px}#hd .cd b{font-size:24px}#hd .cd:nth-of-type(3){display:none}}#wl .tp h2{font-family:"Huninn","Yuanti TC","YuanTi TC","Hiragino Maru Gothic ProN","PingFang TC","Microsoft JhengHei",sans-serif;font-weight:900;text-shadow:0 .06em 0 #0003,0 .12em .2em #0004}</style>');
+document.body.insertAdjacentHTML('beforeend','<div id="wl" class="ov" style="display:flex"><div class="bx"><div class="tp"><div class="mk"></div><small>FIVE LANDS · ONE LITTLE PARK</small><h2>迪士尼樂園</h2><p>走訪五個園區，答題蓋章，收集隱藏米奇</p></div><div class="bd2"><input id="nm" placeholder="你的名字（會印在證書和照片上）" maxlength="8"><div id="wc"></div><div class="tips"><span>🟠<br>走進橘圈<br>答題蓋章</span><span>🔎<br>找隱藏<br>米奇</span><span>💬<br>和「?」<br>聊天</span><span>📸<br>拍照 跳舞<br>放煙火</span></div><div class="hn">電腦：WASD／方向鍵移動、Q／E 轉視角<br>手機：點地面走過去，連點兩下快跑</div><button id="go">開始探索樂園</button></div></div></div><div id="ph" class="ov"><div class="bx" style="text-align:center"><img id="pi" style="max-width:100%;border-radius:10px"><a id="pa" class="lk">⬇ 下載圖片</a><button id="pc">關閉</button></div></div>');
+$('go').onclick=()=>{pname=$('nm').value.trim();$('wl').style.display='none';wlo=false;$('go').textContent='開始探索樂園'};$('pc').onclick=()=>$('ph').style.display='none';
+$('a1').onclick=()=>snapReq=1;$('a2').onclick=()=>dance=1.6;$('a3').onclick=()=>{setNight(true);for(let i=0;i<3;i++)launch()};
+function showImg(u,n){$('pi').src=u;$('pa').href=u;$('pa').download=n;$('ph').style.display='flex'}
+function near(){const q=pl.g.position;return LANDS.reduce((a,L)=>Math.hypot(L.x-q.x,L.z-q.z)<Math.hypot(a.x-q.x,a.z-q.z)?L:a).name}
+function polaroid(){const c=renderer.domElement,s=Math.min(c.width,c.height)*.7,o=document.createElement('canvas');o.width=440;o.height=520;const x=o.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,440,520);x.drawImage(c,(c.width-s)/2,(c.height-s)/2,s,s,20,20,400,400);x.fillStyle='#333';x.textAlign='center';x.font='bold 26px sans-serif';x.fillText((pname||'遊客')+' 在'+near(),220,456);x.font='16px sans-serif';x.fillStyle='#888';x.fillText(new Date().toLocaleDateString('zh-TW')+'・迪士尼樂園',220,486);showImg(o.toDataURL('image/png'),'photo.png')}
+function cert(){const o=document.createElement('canvas');o.width=700;o.height=500;const x=o.getContext('2d'),g=x.createLinearGradient(0,0,700,500);g.addColorStop(0,'#fff6dc');g.addColorStop(1,'#fbd9e4');x.fillStyle=g;x.fillRect(0,0,700,500);x.strokeStyle='#e0b85a';x.lineWidth=10;x.strokeRect(14,14,672,472);x.textAlign='center';x.fillStyle='#1a1a1a';x.beginPath();x.arc(350,96,26,0,7);x.fill();x.beginPath();x.arc(316,62,16,0,7);x.arc(384,62,16,0,7);x.fill();x.fillStyle='#5b5fc7';x.font='bold 44px sans-serif';x.fillText('榮譽園長證書',350,180);x.fillStyle='#333';x.font='bold 36px sans-serif';x.fillText(pname||'遊客',350,255);x.font='20px sans-serif';x.fillText('完成五個園區的集章挑戰，並找到 '+gold+' / 5 個隱藏米奇',350,315);x.fillStyle='#888';x.font='16px sans-serif';x.fillText(new Date().toLocaleDateString('zh-TW')+'　迪士尼樂園',350,440);showImg(o.toDataURL('image/png'),'certificate.png')}
+function hudDom(){$('v1').textContent=count+' / 5';$('b1').style.width=count*20+'%';$('v2').textContent=gold+' / 5';$('b2').style.width=gold*20+'%';$('zp').textContent=Math.round(22/view*100)+'%'}
+$('a4').onclick=()=>setNight(!night);$('bd').onclick=()=>setNight(false);$('bn').onclick=()=>setNight(true);$('qb').onclick=()=>yawT+=Math.PI/2;$('eb').onclick=()=>yawT-=Math.PI/2;
+$('zm').onclick=()=>{view=Math.min(40,view*1.15);fit()};$('zi').onclick=()=>{view=Math.max(12,view/1.15);fit()};$('zr').onclick=()=>{view=22;fit()};
+ui.style.display='none';ui.style.top='calc(64px + env(safe-area-inset-top,0px))';$('cs').onclick=()=>{$('wl').style.display='flex';wlo=true;$('go').textContent='完成'};
+ui.insertAdjacentHTML('beforeend','<b>👗 下身</b><div id="sk"></div>');btns('sk',['褲子','裙子'],i=>pl.sk.visible=i==1,0);$('wc').append(...ui.children);
+document.querySelectorAll('#dp button').forEach(b=>{const k=b.dataset.k;b.onpointerdown=()=>vk[k]=1;b.onpointerup=b.onpointerleave=()=>vk[k]=0});
+for(const e of['mousedown','touchstart'])for(const el of document.querySelectorAll('#hd,.pill,#cs,.ov'))el.addEventListener(e,ev=>ev.stopPropagation());for(const e of['mousedown','touchstart'])ui.addEventListener(e,ev=>ev.stopPropagation());
+function animateWalk(u,a,dt){u.ph+=dt*10*a;const s=Math.sin(u.ph)*.7*a;u.lL.rotation.x=s;u.lR.rotation.x=-s;u.aL.rotation.x=-s;u.aR.rotation.x=s}
+// ===== 集章點 =====
+const stamps=LANDS.map(L=>({x:L.x+L.sx,z:L.z+L.sz,L,done:false,r:cyl(1,1,.06,C.orange,L.x+L.sx,.14,L.z+L.sz,null,24)}));
+let count=0,msg='方向鍵／WASD 或點地面移動，走進橘色圓圈蓋章！右上角可以換裝。',msgT=10,target=null,labels=[];
+const coins=[];for(const L of LANDS){let n=0;while(n<1){const x=L.x+Math.random()*12-6,z=L.z+Math.random()*12-6;if(ok(x,z)&&stamps.every(s=>Math.hypot(s.x-x,s.z-z)>3)){const m=new THREE.Group();m.position.set(x,.8,z);scene.add(m);ball(.3,0x1a1a1a,0,0,0,m);for(const s of[-.28,.28])ball(.18,0x1a1a1a,s,.3,0,m);coins.push(m);n++}}}
+// ===== 移動 =====
+const SR=new THREE.Vector3(1,0,-1).normalize(),SU=new THREE.Vector3(-1,0,-1).normalize();
+function tryMove(nx,nz){const q=pl.g.position;if(ok(nx,nz)){q.x=nx;q.z=nz}else if(ok(nx,q.z))q.x=nx;else if(ok(q.x,nz))q.z=nz;else return false;return true}
+function update(dt){
+ const k=c=>p.keyIsDown(c);let kx=(k(39)||k(68)||vk.r?1:0)-(k(37)||k(65)||vk.l?1:0),ky=(k(38)||k(87)||vk.u?1:0)-(k(40)||k(83)||vk.d?1:0),mx=0,mz=0;
+ const q=pl.g.position;
+ if(qz||wlo){kx=ky=0;target=null}yawC+=(yawT-yawC)*Math.min(1,dt*6);const UY=new THREE.Vector3(0,1,0),ra=SR.clone().applyAxisAngle(UY,yawC),ua=SU.clone().applyAxisAngle(UY,yawC);
+ if(kx||ky){target=null;mx=ra.x*kx+ua.x*ky;mz=ra.z*kx+ua.z*ky}
+ else if(target){const dx=target.x-q.x,dz=target.z-q.z,d=Math.hypot(dx,dz);if(d<.15)target=null;else{mx=dx/d;mz=dz/d}}
+ let amt=0,m=Math.hypot(mx,mz);
+ if(m>0){mx/=m;mz/=m;const sp=sprint&&target?9:5;if(tryMove(q.x+mx*sp*dt,q.z+mz*sp*dt))amt=sp/5;else target=null;pl.g.rotation.y=Math.atan2(mx,mz)}
+ animateWalk(pl,amt,dt);
+ for(const s of stamps){if(Math.hypot(s.x-q.x,s.z-q.z)>2.5)s.cd=0}
+ for(const s of stamps)if(!s.done&&!qz&&!s.cd&&Math.hypot(s.x-q.x,s.z-q.z)<1.3){if(!s.ok){ask(s);continue}s.done=true;count++;s.r.material.color.set(0x59c36a);msg='✅ 蓋章成功！'+s.L.txt;msgT=7;if(count==5){fwAuto=25;setNight(true);setTimeout(cert,3500);msg+=' 🎆 全部集滿，煙火開始！'}}
+ cp.lerp(q,.1);camera.position.copy(cp).add(OFF.clone().applyAxisAngle(new THREE.Vector3(0,1,0),yawC));camera.lookAt(cp);sun.position.set(cp.x+20,35,cp.z+10);sun.target.position.copy(cp);
+ for(const s of stamps)if(!s.done)s.r.scale.setScalar(1+Math.sin(performance.now()/300)*.08);
+ msgT-=dt;const ba=performance.now()/8000;boat.position.set(Math.cos(ba)*38,-.6,Math.sin(ba)*38);boat.rotation.y=-ba;
+ spin.forEach(g=>g.rotation.y+=dt*.8);
+ for(const u of walkers){const t=u.path[u.i],w=u.g.position,dx=t[0]-w.x,dz=t[1]-w.z,d=Math.hypot(dx,dz);if(d<.2)u.i=(u.i+1)%u.path.length;else{w.x+=dx/d*1.5*dt;w.z+=dz/d*1.5*dt;u.g.rotation.y=Math.atan2(dx,dz)}animateWalk(u,1,dt)}
+ fwStep(dt);ambStep(dt);for(let i=coins.length-1;i>=0;i--){const m=coins[i];m.rotation.y+=dt*3;if(Math.hypot(m.position.x-q.x,m.position.z-q.z)<1){scene.remove(m);coins.splice(i,1);gold++;msg='找到隱藏米奇！';msgT=3}}}
+// ===== p5 介面 =====
+p.setup=()=>{p.createCanvas(innerWidth,innerHeight);p.textFont('sans-serif');p.textWrap(p.CHAR);fit()};
+p.windowResized=()=>{p.resizeCanvas(innerWidth,innerHeight);fit()};
+p.keyPressed=()=>{if(document.activeElement&&document.activeElement.tagName=='INPUT')return;const k=p.keyCode;
+ if(k==78)setNight(!night);if(k==81)yawT+=Math.PI/2;if(k==69)yawT-=Math.PI/2;
+ if(k==70){setNight(true);for(let i=0;i<3;i++)launch()}if(k==80)snapReq=1;
+ if(k==32){dance=1.6;const q=pl.g.position;for(const u of walkers)if(Math.hypot(u.g.position.x-q.x,u.g.position.z-q.z)<3){msg='💬 '+u.q;msgT=7}}return false};
+p.mouseWheel=e=>{view=Math.min(40,Math.max(12,view+e.delta*.02));fit();return false};
+p.mousePressed=()=>{const nw=performance.now();sprint=nw-lastT<350;lastT=nw;for(const l of labels)if(p.mouseX>l.x&&p.mouseX<l.x+l.w&&p.mouseY>l.y&&p.mouseY<l.y+l.h){target={x:l.s.x,z:l.s.z};return false}
+ const ray=new THREE.Raycaster(),pt=new THREE.Vector3();ray.setFromCamera(new THREE.Vector2(p.mouseX/p.width*2-1,-(p.mouseY/p.height)*2+1),camera);
+ if(ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0,1,0),-.1),pt))target={x:pt.x,z:pt.z};return false};
+p.draw=()=>{update(Math.min(p.deltaTime/1000,.05));hudDom();renderer.render(scene,camera);if(snapReq){snapReq=0;polaroid()}p.clear();
+ p.noStroke();p.textAlign(p.CENTER,p.CENTER);p.textSize(15);labels=[];const M=p.width<600;
+ const pr=(x,y,z)=>{const v=new THREE.Vector3(x,y,z).project(camera);return[(v.x+1)/2*p.width,(1-v.y)/2*p.height]};
+ if(0)LANDS.forEach((L,i)=>{const[sx,sy]=pr(L.x+2,-.3,L.z+8),t=L.name,w=p.textWidth(t)+64;p.fill(30,34,46);p.rect(sx-w/2,sy-15,w,30,15);p.fill('#e8743b');p.textSize(13);p.text('0'+(i+1),sx-w/2+24,sy);p.fill(255);p.textSize(15);p.text(t,sx+14,sy)});
+ for(const u of walkers){const[sx,sy]=pr(u.g.position.x,2.6,u.g.position.z);p.fill('#f2c230');p.circle(sx,sy,24);p.fill(30);p.textSize(15);p.text('?',sx,sy)}
+ stamps.forEach((s,i)=>{const v=new THREE.Vector3(s.x,3.4,s.z).project(camera),sx=(v.x+1)/2*p.width,sy=(1-v.y)/2*p.height,t=(s.done?'✓ ':'')+(i+1)+' '+s.L.name,w=p.textWidth(t)+24;
+  p.fill(s.done?'#59c36a':255);p.rect(sx-w/2,sy-14,w,28,14);p.fill(s.done?255:40);p.text(t,sx,sy);labels.push({s,x:sx-w/2,y:sy-14,w,h:28})});
+ 
+ 
+ if(count==5){p.fill('#e8743b');const by=M?p.height-262:60;p.rect(p.width/2-150,by,300,40,20);p.fill(255);p.text('🎉 恭喜！五個園區全部集章完成',p.width/2,by+20)}
+ if(msgT>0){const w=Math.min(560,p.width-24);p.fill(255,255,255,240);p.rect(p.width/2-w/2,p.height-(M?215:118),w,70,16);p.fill(40);p.textSize(15);p.text(msg,p.width/2-w/2+14,p.height-(M?215:118)+6,w-28,58)}
+ if(0){p.textSize(12);const hn='WASD／方向鍵或點地面移動　空白鍵：和「?」說話　N：夜晚　F：煙火　滾輪縮放　Q／E轉場景',hw=p.textWidth(hn)+24;p.fill(255,255,255,215);p.rect(p.width/2-hw/2,p.height-34,hw,26,13);p.fill(60);p.text(hn,p.width/2,p.height-21)}};
+});
+</script></body></html>
